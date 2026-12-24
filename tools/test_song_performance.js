@@ -1,0 +1,102 @@
+const fs=require('node:fs'),assert=require('node:assert/strict');
+process.chdir(__dirname+'/..');
+global.window=global;
+for(const n of ['neural/pinyin','neural/mandarin','neural/dictionary','assets/singing','assets/stem-sync','assets/singer-model','assets/singer-temporal','assets/singer-clip','assets/song-drive','speech/align'])require('../webapps/'+n+'.js');
+const html=fs.readFileSync('webapps/voxtraml-studio.html','utf8');
+const section=(a,b)=>html.slice(html.indexOf(a),html.indexOf(b,html.indexOf(a)));
+const {fft,info,english,islands,classify,buildItems,gen,analyze}=new Function(section('const NS =','const SAMPLE_XML=')+
+  section('function analyze(pcm16k','async function buildFromSelection()')+
+  'return {fft:makeRadix2FFT,info:phInfo,english:transcriptPhonemes,islands,classify,buildItems,gen:generateVoxtraml,analyze}')();
+let seed=1041;
+const noise=()=>((seed=(1664525*seed+1013904223)>>>0)/2**32-.5);
+const sr=48000,n=sr*12,ref=Float32Array.from({length:n},(_,i)=>.43*noise()*(Math.sin(i/32000)**2+.1));
+const mix=ref.map(v=>v+.08*noise());
+const test=(source,voice,expected)=>{
+ const r=VoxStemSync.estimate(source,voice,sr,fft);
+ assert(r.ok&&r.offset===expected&&!r.slope,JSON.stringify(r));return r;
+};
+test(mix,ref,0);
+const delayed=new Float32Array(n+1057);delayed.set(ref,1057);
+test(mix,delayed,-1057);
+test(mix,ref.subarray(97619),97619);
+test(mix,ref.map(v=>-v*.5),0);
+assert.deepEqual(VoxStemSync.slice(delayed,250000,252000,-1057),ref.slice(250000,252000));
+assert(!VoxStemSync.estimate(mix,new Float32Array(n),sr,fft).ok);
+assert(!VoxStemSync.estimate(mix,ref.map(noise),sr,fft).ok);
+const drift=ref.map((_,i)=>ref[Math.round(i*1.00015)]||0);
+const clock=VoxStemSync.estimate(mix,drift,sr,fft);
+assert(clock.ok&&Math.abs(clock.slope-.00015)<.00004,JSON.stringify(clock));
+assert(Math.abs(VoxStemSync.slice(Float32Array.from([0,1,2,3]),1,2,0,.001)[0]-1/1.001)<1e-6);
+console.log('Offset, trim, inverted polarity, drift, silence and unrelated inputs passed');
+const letters=Array.from('MY|LOVE', (c,i)=>[140+i*90,c]);
+const scores=new Float32Array(32*100);
+for(let t=0;t<100;t++)scores[32*t]=7;
+const vocab="____|ETAONIHSRDLUMWCFGYPBVK'XJQZ";
+for(const [t,c] of letters)scores[32*Math.floor(t/20)+vocab.indexOf(c)]=14;
+letters.scores=scores;
+const script=english('my love');
+const forced=VoxAlign.force(scores,script);
+assert.equal(forced.length,2);
+assert.equal(forced[0].first,152);
+assert(!VoxAlign.force(scores,english('different transcript')));
+const A={frames:Array.from({length:200},(_,j)=>({silent:j<8||j>155,voiced:j>=8&&j<=155,
+   f0:j<95?240:390,rmsN:j<95?.4:.86,midL:.23,midH:.19,low:.45,high:.1,zcr:.09,centroid:1300})),hopMs:10};
+const r=VoxSong.englishTrack({A,letters,script,english,info,islands,classify,total:2000});
+assert(r.forced&&r.segs.some(p=>p.ipa==='m')&&r.segs.some(p=>p.ipa==='v'));
+let cursor=0;
+for(const p of r.segs){assert.equal(p.startMs,cursor);assert(p.endMs>cursor);cursor=p.endMs}
+assert.equal(cursor,2000);
+const song=VoxSong.curves(A,r.segs,info);
+for(const v of Object.values(song))assert(v.every(x=>Number.isFinite(x)&&x>=0&&x<=1.00001));
+const sample=t=>Object.fromEntries(Object.entries(song).map(([k,v])=>[k,v[t]]));
+let seal={jawOpen:0,viseme_PP:1,_seal:1};
+VoxSong.apply(seal,sample(50));assert.equal(seal.jawOpen,0);
+assert(song.pitch[110]>song.pitch[60]&&song.effort[110]>song.effort[60]);
+assert.equal(song.opening.at(-1),0);
+const items=buildItems(r.segs,2000,r.words);
+const xml=gen({singing:true,aligned:{items,totalMs:2000,samples:new Float32Array(48000)},measured:{song,f0:A.frames.map(f=>f.f0),rms:A.frames.map(f=>f.rmsN)},mode:'descriptive'}).xml;
+assert(xml.includes('sung="true"') && xml.includes('role="singing"'));
+assert.equal((xml.match(/custom-name="song:/g)||[]).length,10);
+assert(!xml.includes('NaN'));
+console.log('English CTC lyric anchors, phoneme contacts, vowel drive and project serialization passed');
+
+assert(song.singerOpen[115]>song.singerOpen[60]);
+assert(song.singerWide[115]>song.singerWide[60]);
+assert.equal(song.singerOpen.at(-1),.5);
+assert.equal(song.singerWide.at(-1),.5);
+const held=Array.from({length:240},(_,i)=>({...A.frames[60],f0:i<120?170:360,t:i*10}));
+const notes=[{ipa:'ɑ',startMs:0,endMs:2400}];
+const shipped=window.VoxSingerClip;
+assert.equal(shipped[0].length,77);
+assert.equal(shipped[1].length,12);
+const actual=VoxSong.curves({frames:held},notes,info);
+window.VoxSingerClip=null;
+const heldSong=VoxSong.curves({frames:held},notes,info);
+assert(heldSong.singerOpen[155]>heldSong.singerOpen[35]+.2);
+const glitch=held.map((f,i)=>i===55?{...f,f0:f.f0*2}:f);
+assert.deepEqual(VoxSong.curves({frames:glitch},notes,info).singerOpen,heldSong.singerOpen);
+const sample5={...sample(110),voice:1,opening:.73,singerOpen:.95,singerWide:.9};
+const {singerOpen,singerWide,...old}=sample5;
+function jaw(data,values={}){
+  const rig={jawOpen:.21,...values};
+  VoxSong.apply(rig,data);return rig.jawOpen;
+}
+assert(jaw(sample5)>jaw(old));
+for(const v of [{_seal:1},{viseme_PP:1},{viseme_FF:1},{viseme_SS:1},{viseme_CH:1}])
+ assert.equal(jaw(sample5,v),jaw(old,v));
+assert.equal(jaw({...sample5,voice:0}),jaw({...old,voice:0}));
+const saved=window.VoxSingerWeights;
+window.VoxSingerWeights=null;
+assert(!VoxSong.curves(A,r.segs,info).singerOpen);
+window.VoxSingerWeights=saved;
+assert(actual.singerOpen.some((v,i)=>Math.abs(v-heldSong.singerOpen[i])>.001));
+assert.deepEqual(actual.singerWide,heldSong.singerWide);
+const clip=held.map(f=>({...f,flat:.24}));
+const dim=VoxSingerTemporal.features(clip)[0].length;
+assert.equal(dim,77);
+window.VoxSingerClip=[Array.from({length:dim},()=>[0]),[[0,0]],[0],[.9,.2]];
+const learned=VoxSong.curves({frames:clip},notes,info);
+assert(Math.abs(learned.singerOpen[35]-(.6*.9+.4*heldSong.singerOpen[35]))<.00001);
+assert(Math.abs(learned.singerWide[35]-(.72*.2+.28*heldSong.singerWide[35]))<.00001);
+window.VoxSingerClip=shipped;
+console.log('Learned note response, octave correction, contact protection, legacy and optional temporal inference passed');
