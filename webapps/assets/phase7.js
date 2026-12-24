@@ -91,10 +91,6 @@ window.VoxMotion7=(()=>{
       w[cheek]=clip((w[cheek]||0)+gate*.055*v('Cheek'+k));
     }
     w._faceGate=gate;
-    // Quick win 6: keep upper-lip lift and lower-lip drop as independent controls
-    // so preview and High renders (which skip refine()) can use them too.
-    w._lipLift=gate*v('Lift');
-    w._lipDrop=gate*v('Drop');
   }
   // A second learned model predicts the upper and lower inner boundaries
   // at nine lateral positions. Run once per pose, never once per pixel.
