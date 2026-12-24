@@ -27,6 +27,7 @@
 <script src="assets/phase6.js"></script>
 <script src="assets/phase7-weights.js"></script>
 <script src="assets/phase7.js"></script>
+<script src="assets/quickwins.js"></script>
 <script src="assets/song-drive.js"></script>
 <script src="speech/align.js"></script>
 <script src="assets/playlist.js"></script>
@@ -468,6 +469,7 @@ footer{margin-top:22px;color:#5d6f92;font-size:.74rem;text-align:center}
     <label class="rig-toggle"><input type="checkbox" id="showRig"> Show lip-sync readouts</label>
     <button class="btn" id="mouthCam">Lip close-up</button>
 <label>Visual lead <input id="lead" type="range" min="-100" max="150" value="0" step="5" style="width:100px"><output id="leadValue">0 ms</output></label>
+<button class="btn" id="leadAuto" type="button" title="Estimate visual lead by correlating jaw opening with the vocal level (-40 to +140 ms)">Auto lead</button><output id="leadAutoValue"></output>
 </div>
 </details>
     </div>
@@ -3225,8 +3227,9 @@ footer{margin-top:22px;color:#5d6f92;font-size:.74rem;text-align:center}
         }
         // prominence: stressed syllables articulate a little more, unstressed a little less
         
-        const isCons = ["PP","FF","TH","DD","nn","kk","SS","CH"].includes(nm);
-        if (isCons) w *= nm === "FF" ? 2.1 : 1.38;
+        // Quick win 2: consonants no longer inflate their share of the normalized
+        // average (formerly x1.38, FF x2.1), which pulled neighbouring vowels
+        // toward the consonant pose. Contact dominance below restores them.
         const emph = (p.emphasis != null) ? p.emphasis : 0.5;
         const prom = (0.90 + 0.18 * clamp(emph, 0, 1)) * clamp((p.weight ?? 0.85)/0.85,0,1.12);
         for (const k in pose) {
@@ -3258,6 +3261,31 @@ footer{margin-top:22px;color:#5d6f92;font-size:.74rem;text-align:center}
         // normalize: overlapping coarticulation windows average rather than stack
         const norm = Math.max(1, wSum);
         for (const k in acc) TGT[k] = acc[k] / norm * Math.min(1, wSum);
+      }
+      // Quick win 2: tight consonant-contact dominance (+/-50 ms around the
+      // consonant, seal-style bell edges). Bilabials keep their own seal.
+      {
+        let dom = 0, domPose = null;
+        for (let i = 0; i < phs.length; i++) {
+          const p = phs[i];
+          if (tMs < p.startMs - 60 || tMs > p.endMs + 60) continue;
+          const nm = poseOf(p);
+          if (isBilabial(p) || !["FF","TH","DD","nn","kk","SS","CH"].includes(nm)) continue;
+          let d = 0;
+          if (tMs >= p.startMs && tMs <= p.endMs) d = 1;
+          else if (tMs < p.startMs) d = bell((p.startMs - tMs) / 50);
+          else d = bell((tMs - p.endMs) / 50);
+          if (d > dom) { dom = d; domPose = nm; }
+        }
+        if (dom > 1e-3 && domPose && seal < 1) {
+          const D = POSES[domPose], k0 = dom * (domPose === "FF" ? 0.92 : 0.7) * (1 - seal);
+          const keys = new Set([...Object.keys(TGT), ...Object.keys(D)]);
+          for (const k of keys) {
+            let v = D[k] || 0;
+            if (k === "jawOpen") v *= styleJaw; else if (!k.startsWith("viseme_")) v *= styleLip;
+            TGT[k] = (TGT[k] || 0) * (1 - k0) + v * k0;
+          }
+        }
       }
       // anticipatory rounding on non-rounded, non-bilabial segments (e.g. /s/ or /t/ before /u/)
       // labiodentals keep the lower lip tucked under the upper teeth; rounding is limited there
@@ -3421,10 +3449,53 @@ footer{margin-top:22px;color:#5d6f92;font-size:.74rem;text-align:center}
 
     const view = VoxPortrait();
     let params = {};
+    // Quick wins 1, 3, 4, 5 and 7: per-project deterministic analysis.
+    let qwFollow = new WeakMap();
+    const QW = () => window.VoxQuickWins;
+    let qwLastFollow = null, qwLastOpts = null;
+    function qwPrepareFollow(J,F,opts){
+      const proj = opts.qw;
+      if (!proj || !QW() || !opts.phonemes?.length) return null;
+      qwLastOpts = opts;
+      const key = [opts.style||'', opts.fps||30, opts.singing?1:0].join('|');
+      let cache = qwFollow.get(proj);
+      if (!cache) { cache = new Map(); qwFollow.set(proj, cache); }
+      if (cache.has(key)) { qwLastFollow = cache.get(key); return qwLastFollow; }
+      const step = QW().STEP, n = Math.floor(proj.totalMs / step) + 2, track = [];
+      // Save the pose being drawn: the analysis below reuses the shared W/speech state.
+      const savedW = {...W}, savedSpeech = {...speech};
+      try {
+        for (let i = 0; i < n; i++) {
+          const tMs = i * step;
+          // Same media-time inputs drawFrame() would pass for evaluation time tMs.
+          const JF = proj.jfAt ? proj.jfAt(tMs) : {J, F};
+          const song = proj.songAt ? proj.songAt(tMs) : null;
+          const lv = proj.levelAt ? proj.levelAt(tMs) : null;
+          const energy = lv != null && (proj.fromRecording || opts.singing) ? lv : null;
+          const pitchLift = song ? song.pitch : (opts.singing && proj.pitchLiftAt ? proj.pitchLiftAt(tMs) : 0);
+          update(JF.J, JF.F, {...opts, tMs, song, energy, pitchLift, playing: true, time: tMs/1000, fine: false, neural: false, qwTrack: true});
+          const w = {...W};
+          w._rest = proj.rest ? QW().restAt(proj.rest, tMs) : 0;
+          if (song) { w._breath = song.breath || 0; w._voice = song.voice ?? 1; }
+          track.push(w);
+        }
+      } finally {
+        for (const k in W) delete W[k];
+        Object.assign(W, savedW);
+        Object.assign(speech, savedSpeech);
+      }
+      const F2 = QW().follow(track, n);
+      F2.track = track;
+      cache.set(key, F2);
+      qwLastFollow = F2;
+      return F2;
+    }
     function update(J,F,opts){
-      const t=opts.time,cycle=Math.floor((t+1.6)/4.25);
-      const phase=t-(cycle*4.25+1.7+.57*Math.sin(cycle*5.23));
-      const blink=phase>=0 && phase<.205 ? Math.sin(Math.PI*.5*Math.min(phase/.075,(.205-phase)/.13))**2 : 0;
+      const t=opts.time;
+      const proj = opts.qw;
+      // Quick win 4: breath / phrase-end blink schedule, periodic fallback.
+      const blink = proj?.blinks && opts.tMs != null ? QW().blinkAt(proj.blinks, opts.tMs)
+        : QW() ? QW().periodicBlink(t) : 0;
       // Average controls, never finished frames. This suppresses jitter without
       // double images. Evaluate the centre last to preserve exact closed contacts.
       let neighbours;
@@ -3443,10 +3514,40 @@ footer{margin-top:22px;color:#5d6f92;font-size:.74rem;text-align:center}
         }
       }
       if(opts.singing && opts.song)VoxSong.apply(W,opts.song);
+      if (opts.qwTrack) return W;
+      const q = QW(), tq = opts.tMs;
+      if (q && proj && tq != null && opts.phonemes?.length) {
+        // Quick win 1: read the precomputed asymmetric follower (same curve for
+        // preview and export). Exact seals are preserved by applyFollow.
+        const Fc = qwPrepareFollow(J, F, opts);
+        q.applyFollow(W, Fc, tq);
+        const seal = clamp(Math.max(W._seal || 0, (W.viseme_PP || 0) * 1.15), 0, 1);
+        const free = (1 - seal);
+        // Quick win 5: relaxed resting mouth in long pauses.
+        const rest = proj.rest ? q.restAt(proj.rest, tq) : 0;
+        if (rest > 0 && seal < .5) {
+          const breath = opts.song?.breath || 0;
+          const target = q.REST_JAW + .012 * breath;
+          W.jawOpen = clamp((W.jawOpen || 0) + rest * free * Math.max(0, target - (W.jawOpen || 0)), 0, 1);
+        }
+        // Quick win 3: vibrato micro-motion of jaw and lower lip.
+        const vib = proj.vibrato ? q.vibratoAt(proj.vibrato, tq) : 0;
+        if (vib) {
+          const voiced = opts.song ? clamp(opts.song.voice ?? 1, 0, 1) : 1;
+          const g = free * voiced * (1 - rest);
+          W.jawOpen = clamp((W.jawOpen || 0) + .022 * vib * g, 0, 1);
+          W.mouthLowerDownLeft = clamp((W.mouthLowerDownLeft || 0) + .03 * Math.max(0, vib) * g, 0, 1);
+          W.mouthLowerDownRight = clamp((W.mouthLowerDownRight || 0) + .03 * Math.max(0, vib) * g, 0, 1);
+          W._vibrato = vib * g;
+        }
+        W._jaw = W.jawOpen;
+      }
       params={morphs:{...W},open:W.jawOpen,loaded:view.loaded};
       view.draw(W,opts);
     }
-    return Object.assign(view,{update,getParams:()=>params});
+    // Quick win 8: last precomputed follower (with its source track) for the Auto lead button.
+    const quickWinsFollow = () => { qwPrepareFollow(null, null, qwLastOpts || {}); return qwLastFollow; };
+    return Object.assign(view,{update,getParams:()=>params,quickWinsFollow});
   })();
 
   // =====================================================================
@@ -3638,6 +3739,65 @@ footer{margin-top:22px;color:#5d6f92;font-size:.74rem;text-align:center}
   function setStatus(msg) { audioStatus.textContent = msg; }
   const clamp01 = v => Math.min(1, Math.max(0, v));
 
+  // Quick wins 3, 4, 5, 7 and 8: deterministic per-project analysis on the 10 ms grid.
+  function buildQuickWins(data) {
+    const q = window.VoxQuickWins;
+    if (!q) return null;
+    const total = data.totalMs || 0, n = Math.floor(total / q.STEP) + 2;
+    const f0At = data.curves?.f0 ? makeCurveSampler(data.curves.f0) : () => 0;
+    const songMap = data.songMap;
+    const ch = k => songMap && songMap[k] ? songMap[k] : null;
+    const hints = [];
+    const xml = xmlEditor?.value || "";
+    for (const m of xml.matchAll(/<syllable\b([^>]*)>/g)) {
+      const a = m[1], hz = a.match(/vibrato-hz="([\d.]+)"/), cents = a.match(/vibrato-cents="([\d.]+)"/);
+      const s0 = a.match(/start-ms="(\d+)"/), e0 = a.match(/end-ms="(\d+)"/);
+      if ((hz || cents) && s0 && e0) hints.push({ startMs: +s0[1], endMs: +e0[1], hz: hz ? +hz[1] : 5.5, cents: cents ? +cents[1] : 0 });
+    }
+    // Per-time inputs for the quick win 1 follower track (media time, no lead).
+    const rmsS = data.curves?.rms ? makeCurveSampler(data.curves.rms) : null;
+    const smoothS = (fn, d) => (fn(t - 2*d) + 3*fn(t - d) + 4*fn(t) + 3*fn(t + d) + fn(t + 2*d)) / 12;
+    let t = 0;
+    const levelAt = rmsS ? tt => { t = tt; return smoothS(rmsS, 20); } : null;
+    const med = (() => { const v = ((data.curves?.f0?.values) || []).filter(x => x > 45).sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : 150; })();
+    const pitchLiftAt = tt => { t = tt; const lv = rmsS ? smoothS(rmsS, 20) : 0; return lv > .05 ? Math.min(1, Math.max(0, Math.log2(Math.max(1, smoothS(i => f0At(i), 38))) / Math.max(60, med))) : 0; };
+    const jaliS = makeCurveSampler, jKeys = JALI_CURVES, fKeys = FACS_AUS;
+    const xJali = extractPrefixedCurves(data.curves, "jali:"), xFacs = extractPrefixedCurves(data.curves, "facs:");
+    const jSamplers = {}, fSamplers = {};
+    if (xJali && xFacs) {
+      jKeys.forEach(k => { if (xJali[k]) jSamplers[k] = jaliS(xJali[k]); });
+      fKeys.forEach(k => { if (xFacs[k]) fSamplers[k] = jaliS(xFacs[k]); });
+    }
+    const jfAt = tt => {
+      if (!(xJali && xFacs)) {
+        const fr = jaliFacsFrameAt(data.phonemes || [], rmsS ? rmsS(tt) : 0, f0At(tt), med, tt, $("ctrlJaliStyle")?.value || "conversational");
+        return { J: fr.jali, F: fr.facs };
+      }
+      const J = {}, F = {};
+      jKeys.forEach(k => J[k] = jSamplers[k] ? jSamplers[k](tt) : 0);
+      fKeys.forEach(k => F[k] = fSamplers[k] ? fSamplers[k](tt) : 0);
+      return { J, F };
+    };
+    const vibrato = q.vibratoTrack(i => f0At(i), n, hints);
+    const breath = ch("breath"), voice = ch("voice");
+    const blinks = data.singing && (breath || voice) ? q.blinkSchedule(breath, voice, total) : null;
+    const rest = q.restMask(data.phonemes || [], total);
+    const rmsAt = data.curves?.rms ? makeCurveSampler(data.curves.rms) : null;
+    const effort = ch("effort") || rmsAt, pitch = ch("pitch");
+    const accents = data.singing ? q.nodAccents(effort, voice || (i => f0At(i) > 45 ? 1 : 0), pitch, total) : null;
+    return { totalMs: total, vibrato, blinks, rest, accents, songMap, rmsAt, hints, singing: !!data.singing,
+      levelAt, pitchLiftAt, jfAt, fromRecording: !!data.fromRecording,
+      songAt: songMap ? t => samplePrefixedCurves(songMap, Object.keys(songMap), t) : null };
+  }
+  let leadTouched = false;
+  function applyDefaultLead(data) {
+    // Quick win 8: singing projects start at +60 ms unless the user chose a lead.
+    if (!leadTouched) {
+      $("lead").value = data.singing ? 60 : 0;
+      $("leadValue").textContent = $("lead").value + " ms";
+    }
+  }
+
   function buildRigModel(vm) {
     currentRes = vm;
     currentData = vm.parsed;
@@ -3646,6 +3806,8 @@ footer{margin-top:22px;color:#5d6f92;font-size:.74rem;text-align:center}
       expressions: currentData.expressions || [], fps: currentData.fps || 30,
     };
     currentData.songMap=extractPrefixedCurves(currentData.curves,"song:");
+    currentData.qw = buildQuickWins(currentData);
+    applyDefaultLead(currentData);
     explicitJali = extractPrefixedCurves(currentData.curves, "jali:");
     explicitFacs = extractPrefixedCurves(currentData.curves, "facs:");
     const vf0 = ((currentData.curves && currentData.curves.f0 && currentData.curves.f0.values) || []).filter(v => v > 45).sort((a, b) => a - b);
@@ -3975,7 +4137,7 @@ footer{margin-top:22px;color:#5d6f92;font-size:.74rem;text-align:center}
     const pitchLift=currentData.singing&&f0At&&level>.05?clamp01(Math.log2(Math.max(1,smoothAt(f0At,38))/Math.max(60,medF0))):0;
     const song=currentData.singing&&currentData.songMap?
       samplePrefixedCurves(currentData.songMap,Object.keys(currentData.songMap),tMs+Number($("lead").value)):null;
-    Portrait.update(J, F, {song,
+    Portrait.update(J, F, {song, qw: currentData.qw,
       fine:!!window.voxExporting && $("mouthQuality").value!=="fast",
       neural:!!window.voxExporting && ["neural","ultra"].includes($("mouthQuality").value),
       fast:!!window.voxLive || (!!window.voxExporting && $("mouthQuality").value==="fast"),
@@ -4113,7 +4275,28 @@ footer{margin-top:22px;color:#5d6f92;font-size:.74rem;text-align:center}
   window.addEventListener("dragover", e => e.preventDefault());
   window.addEventListener("drop", e => { e.preventDefault(); const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; if (f) loadXmlFile(f); });
 
-  $("lead").oninput = e => $("leadValue").textContent = e.target.value+" ms";
+  $("lead").oninput = e => { leadTouched = true; $("leadValue").textContent = e.target.value+" ms"; if (currentData?.qw) currentData.qw = buildQuickWins(currentData); drawFrame(curT, true); };
+  $("leadAuto").onclick = () => {
+    // Quick win 8: correlate jaw opening with the vocal RMS envelope over -40..+140 ms.
+    const out = $("leadAutoValue");
+    if (!currentData?.phonemes?.length) { out.textContent = " Load a project first"; return; }
+    const q = window.VoxQuickWins, total = totalMs(), saved = curT;
+    const rms = currentData.qw?.rmsAt || (currentData.curves?.rms ? makeCurveSampler(currentData.curves.rms) : null);
+    if (!rms) { out.textContent = " No level curve"; return; }
+    // Jaw curve from the precomputed follower (lead-independent media time), no redraws.
+    const Fc = Portrait.quickWinsFollow ? Portrait.quickWinsFollow() : null;
+    if (!Fc) { out.textContent = " Not available"; return; }
+    const jaw = q.jawCurve(Fc, currentData.qw, Math.floor(total / 10) + 1);
+    const est = q.estimateLead(t => jaw[Math.round(t / 10)] ?? 0, t => rms(t), total);
+    if (!est || est.r < .2) { out.textContent = " Uncertain"; drawFrame(curT, true); return; }
+    // Positive lag: the jaw follows the vocal level later, so a positive lead compensates.
+    const v = Math.max(-100, Math.min(150, Math.round(est.lag / 5) * 5));
+    leadTouched = true;
+    $("lead").value = v; $("leadValue").textContent = v + " ms";
+    out.textContent = " " + (v > 0 ? "+" : "") + v + " ms (r=" + est.r.toFixed(2) + ")";
+    if (currentData.qw) currentData.qw = buildQuickWins(currentData);
+    drawFrame(curT, true);
+  };
   $("expressionStrength").oninput=()=>{
     $("strengthValue").textContent=$("expressionStrength").value+"%";
   };

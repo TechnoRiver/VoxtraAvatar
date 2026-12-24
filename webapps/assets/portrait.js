@@ -175,6 +175,14 @@ window.VoxPortrait=function(){
       q.upper+=.045*lift;
       q.roll-=.85*lift;
     }
+    // Quick win 6: independent upper/lower lip motion outside Neural HQ/Ultra.
+    const lips=!o.neural;
+    q.lipLift=lips?(w._lipLift||0)*(1-p.seal):0;
+    q.lipDrop=lips?(w._lipDrop||0)*(1-p.seal):0;
+    if(q.lipLift||q.lipDrop){
+      q.upper=clamp(q.upper+.19*q.lipLift-.09*q.lipDrop,.13,.45);
+      q.gap=clamp(q.gap+4.6*(q.lipDrop+q.lipLift)*(1-p.seal),0,66);
+    }
     q.press=p.seal;
     q.textures=textures;
     return q;
@@ -212,10 +220,11 @@ window.VoxPortrait=function(){
       const aperture=q.gap*(contour?contour[0]:base);
       const center=rest+(1022-.075*dx-rest)*smooth(aperture/10)
         +taper*(q.roll-q.smile*r*r+q.skew*r)+(contour?contour[1]*q.gap:0);
-      const top=center-q.upper*aperture,bottom=top+aperture;
+      let top=center-q.upper*aperture,bottom=top+aperture;
       const trim=smooth(aperture/7)*3.45,edgeFade=smooth((142-abs)/44);
+      if(q.lipDrop)bottom+=q.lipDrop*1.6*edgeFade*(1-p.seal);
       const upperScale=1-.0018*q.gap-q.press*.085+(refinement?refinement.upperScale*edgeFade:0);
-      const lowerScale=1-.0043*q.gap-q.press*.15+(refinement?refinement.lowerScale*edgeFade:0);
+      const lowerScale=1-.0043*q.gap-q.press*.15+(refinement?refinement.lowerScale*edgeFade:0)+.10*(q.lipDrop||0)*edgeFade;
       const xFade=smooth((143-abs)/18);
       for(let j=0;j<H;j++){
         const y=932+(j+.5)/ss-.5,k=4*(j*W+i);
@@ -314,8 +323,18 @@ window.VoxPortrait=function(){
     const amount=(e?e.move:$('headMotion')?.value==='off'?0:1)*(preset==='mouth'?.1:1);
     const accent=clamp(o.emphasis||0),tone=clamp(o.pitchLift||0);
     const n=Math.floor(t/2.76),a=t-2.76*n,center=1.14+.41*Math.sin(n*7.5);
-    const beat=Math.exp(-(((a-center)/.205)**2))-.44*Math.exp(-(((a-center+.26)/.19)**2));
-    const nod=beat*(5.3+accent*5)+accent*2.4-tone*3.6;
+    let beat=Math.exp(-(((a-center)/.205)**2))-.44*Math.exp(-(((a-center+.26)/.19)**2));
+    let nod=beat*(5.3+accent*5)+accent*2.4-tone*3.6;
+    // Quick win 7: singing nods follow vocal onsets, effort rises and pitch peaks.
+    const accents=o.qw?.accents;
+    if(accents&&window.VoxQuickWins&&o.tMs!=null){
+      const song=o.song,resting=song?clamp(1-(song.voice||0)*2):0;
+      const ambient=resting*1.6*Math.sin(1.8*t);
+      nod=window.VoxQuickWins.nodAt(accents,o.tMs,ambient)*(1+.35*accent)-tone*3.6;
+      beat=clamp(nod/8,-1,1);
+      // Quick win 3: tiny vertical head ripple locked to vibrato.
+      if(o.morphsForVibrato?._vibrato)nod+=.9*o.morphsForVibrato._vibrato;
+    }
     const tilt=.012*Math.sin(1.39*t)+.008*Math.sin(2.07*t)+.003*beat;
     return {angle:amount*tilt+(e?.tilt||0)*(preset==='mouth'?.1:1),x:amount*(3*Math.sin(1.91*t)+2*Math.sin(.76*t)),
       y:amount*(nod+2.4*Math.sin(1.8*t))-(e?.breath||0)*3.4,pitch:amount*(nod*.00076+.0025*Math.sin(1.52*t))};
@@ -334,7 +353,7 @@ window.VoxPortrait=function(){
     const p=pose(w),jaw=21*p.jaw;
     const rig=window.ImageLipPerformance;
     const e=rig?.perform(t,o,w,o.performanceSettings);
-    const g=gesture(t,o,e);
+    const g=gesture(t,{...o,morphsForVibrato:w},e);
     if(e){
       // Feed the predicted expression into the existing neural cheek and
       // mouth decoders. Keep the speech seal and primary vowel unchanged.
@@ -374,14 +393,16 @@ window.VoxPortrait=function(){
     // Short overlapping strips keep motion attached to the neck and let the
     // shirt stay still even at the widest portrait framing.
     const steps=14;
+    // Quick win 6: subtle under-chin stretch on wide jaw drops (belts).
+    const chinStretch=14*smooth((p.jaw-.42)/.5)*(1-p.seal);
     for(let i=0;i<steps;i++){
       const a=i/steps,amount=1-smooth(a);
-      const sy=1210+196*a,dy=sy+jaw*(1-a)-rise*a;
+      const sy=1210+196*a,dy=sy+(jaw+chinStretch)*(1-a)-rise*a;
       ctx.save();transform(g,amount);
-      ctx.drawImage(source,1,sy-1,1078,196/steps+3,1,dy-1,1078,(196-jaw-rise)/steps+3);
+      ctx.drawImage(source,1,sy-1,1078,196/steps+3,1,dy-1,1078,(196-jaw-chinStretch-rise)/steps+3);
       ctx.restore();
     }
-    ctx.drawImage(source,1,1405,1078,515,1,1405-rise,1078,515+rise);
+    ctx.drawImage(source,1,1405,1078,515,1,1405+chinStretch-rise,1078,515-chinStretch+rise);
     ctx.restore();
     return p;
   }
