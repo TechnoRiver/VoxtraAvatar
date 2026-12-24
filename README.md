@@ -8,6 +8,12 @@ Everything runs locally in desktop Chrome or Edge. No account, API key, or serve
 
 ![Voxtra Avatar performing Honest Ending with the current lyric highlighted below the portrait](docs/Player.png)
 
+## My Heart, My Own
+
+Frame-by-frame Neural HQ recording of the full song. The player includes playback controls and runs through to the end.
+
+https://github.com/user-attachments/assets/391e74aa-da80-4168-b0c2-8d21f0faa3ad
+
 ## Try a song
 
 1. Download and extract the repository ZIP, or clone the repository.
