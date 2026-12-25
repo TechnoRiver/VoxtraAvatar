@@ -8,13 +8,16 @@ Everything runs locally in desktop Chrome or Edge. No account, API key, or serve
 
 ![Voxtra Avatar performing Honest Ending with the current lyric highlighted below the portrait](docs/Player.png)
 
-## My Heart, My Own
+## My Heart, My Own (Song)
+Syncing a song requires both the original audio track and its isolated vocal stems.
 
-Frame-by-frame Neural HQ recording of the full song. The player includes playback controls and runs through to the end.
+**Record Current Performance** - Frame-by-frame Neural HQ recording of the full song. 
 
 https://github.com/user-attachments/assets/391e74aa-da80-4168-b0c2-8d21f0faa3ad
 
-16:9, 60 fps recording. The player includes playback controls and runs through to the end.
+
+## The Partridge and the Hunter's Net (Storytelling) 
+Enhanced lip-sync accuracy for spoken-word audio.
 
 https://github.com/user-attachments/assets/abc21718-7074-4cdf-a228-4bda963c786a
 
