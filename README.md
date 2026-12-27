@@ -1,4 +1,4 @@
-# Voxtra Avatar `1.01 - Lip Sync App
+# Voxtra Avatar 1.01 - Lip Sync App
 
 
 Voxtra Avatar makes a portrait speak or sing along with your recording. Load a WAV or MP3 and the app works out which sounds it hears and when they occur. Try saying “moon” slowly. The avatar brings its lips together for the “m,” rounds them for the “oo,” then relaxes as the word ends.
