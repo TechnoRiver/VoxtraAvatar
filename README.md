@@ -13,13 +13,15 @@ For a song, you can add the lyrics and a separate recording of just the singer, 
 
 ### Storytelling · The Partridge and the Hunter’s Net
 
-Watch how the lips form each word and come to rest during pauses in the narration.
+Enhanced lip-sync accuracy for spoken-word audio.
 
 https://github.com/user-attachments/assets/abc21718-7074-4cdf-a228-4bda963c786a
 
 ### Singing · My Heart, My Own
 
-Watch how the singer holds a vowel through a long note, then moves into the next word.
+Syncing a song requires both the original audio track and its isolated vocal stems.
+
+**Record Current Performance** - Click to produce frame-by-frame Neural HQ recording of the full song.
 
 https://github.com/user-attachments/assets/391e74aa-da80-4168-b0c2-8d21f0faa3ad
 
