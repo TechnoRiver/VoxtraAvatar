@@ -12,7 +12,7 @@ for (const id of 'hcmnw'){
   const name=xml.match(/<title>(.*?)<\/title>/)[1];
   const hash=crypto.createHash('sha256').update(Buffer.from(mix,'base64')).digest('hex');
   assert(report.includes(name+'  '+hash));
-  assert.equal((xml.match(/custom-name="song:/g)||[]).length,40);
+  assert.equal((xml.match(/custom-name="song:/g)||[]).length,54);
   const enc=xml.match(/<!--VoxAvatarLyrics:([A-Za-z0-9+/=]+)-->/)[1];
   const lines=JSON.parse(Buffer.from(enc,'base64').toString());
   let end=0;

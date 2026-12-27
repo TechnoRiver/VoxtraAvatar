@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Voxtra Avatar — Phase 7 · Audio animation</title>
+<title>Voxtra Avatar — Phase 8 · Audio animation</title>
 <link rel="icon" href="data:,">
 <script src="assets/portrait-data.js"></script>
 <script src="assets/imagelip-weights.js"></script>
@@ -28,6 +28,7 @@
 <script src="assets/phase7-weights.js"></script>
 <script src="assets/phase7.js"></script>
 <script src="assets/song-drive.js"></script>
+<script src="assets/singing8.js"></script>
 <script src="speech/align.js"></script>
 <script src="assets/playlist.js"></script>
 <style>
@@ -240,7 +241,7 @@ footer{margin-top:22px;color:#5d6f92;font-size:.74rem;text-align:center}
 <div class="app">
 <header class="top">
   <h1><span class="logo">V</span>Voxtra Avatar</h1>
-  <span id="studioBadge" class="badge">Phase 7 · Offline</span>
+  <span id="studioBadge" class="badge">Phase 8 A–D · Offline</span>
   <nav class="tabs" role="tablist">
     <button id="tabBtnStudio" class="active" role="tab" aria-selected="true">Player</button>
     <button id="tabBtnAdvanced" role="tab" aria-selected="false">Advanced Options</button>
@@ -552,7 +553,7 @@ footer{margin-top:22px;color:#5d6f92;font-size:.74rem;text-align:center}
     <div class="dropzone" id="dropzone">Upload a <strong>.voxtraml</strong> / <strong>.xml</strong> file: drop it here or click to choose<input id="fileInput" type="file" accept=".voxtraml,.xml,text/xml,application/xml" style="display:none"></div>
   </div>
 </section>
-<footer>VoxtraML 1.0 &middot; Phase 7 &middot; On-device audio animation</footer>
+<footer>VoxtraML 1.0 &middot; Phase 8 &middot; On-device audio animation</footer>
 </div>
 <script>
 (function() {
@@ -3368,7 +3369,7 @@ footer{margin-top:22px;color:#5d6f92;font-size:.74rem;text-align:center}
           for(const k in TGT)W[k]=0;
           Object.assign(W,POSES.PP);speech.bilabial=1;
         }
-        if(o.energy!=null){
+        if(o.energy!=null && !(o.singing&&Number.isFinite(o.song?.vowelJaw))){
           const gain=o.singing?(.75+.39*Math.sqrt(clamp(o.energy*1.4,0,1))+.09*(o.pitchLift||0)):
             .80+.28*Math.sqrt(clamp(o.energy*1.6,0,1));
           for(const key of ["jawOpen","viseme_aa","viseme_E","viseme_O","mouthLowerDownLeft","mouthLowerDownRight"])
@@ -3442,7 +3443,10 @@ footer{margin-top:22px;color:#5d6f92;font-size:.74rem;text-align:center}
           W[k]+=(filtered-W[k])*(1-W._seal);
         }
       }
-      if(opts.singing && opts.song)VoxSong.apply(W,opts.song);
+      if(opts.singing && opts.song){
+        const driver=Number.isFinite(opts.song.vowelJaw)?VoxSinging8:VoxSong;
+        driver.apply(W,opts.song);
+      }
       params={morphs:{...W},open:W.jawOpen,loaded:view.loaded};
       view.draw(W,opts);
     }
@@ -4091,9 +4095,9 @@ footer{margin-top:22px;color:#5d6f92;font-size:.74rem;text-align:center}
     if(VoxRecord.busy||window.voxAnalyzing||playlist.loading){$("songSelect").value=playlist.key;return}
     await playlist.load(key,async(xml,bundle)=>{
       ctrlAudioEngine.value="auto";
-      loadXml(xml,"Bundled song · Phase 7",bundle);
+      loadXml(xml,"Bundled song · Phase 8",bundle);
       await renderAudioForCurrent(false);
-      $("xmlStatus").textContent=$("projectName").textContent+" · Phase 7";
+      $("xmlStatus").textContent=$("projectName").textContent+" · Phase 8";
       updatePlay();
     });
   }
@@ -4427,8 +4431,8 @@ footer{margin-top:22px;color:#5d6f92;font-size:.74rem;text-align:center}
     }
     function modeChanged(){
       const zh=mandarinMode();
-      $("modeHelp").textContent=zh?"Use Chinese characters or spaced Pinyin. A stem or timed lyrics enable Phase 7 motion.":
-        $("audioMode").value==="fast"?"Use sound alone for any language.":"Voxtra Avatar estimates English word timing on this device. A vocal stem or timed lyrics enable Phase 7 singing motion. Correct detected words or add timed lyrics for difficult passages.";
+      $("modeHelp").textContent=zh?"Use Chinese characters or spaced Pinyin. A stem or timed lyrics enable Phase 8 motion.":
+        $("audioMode").value==="fast"?"Use sound alone for any language.":"Voxtra Avatar estimates English word timing on this device. A vocal stem or timed lyrics enable Phase 8 singing motion. Correct detected words or add timed lyrics for difficult passages.";
       $("audioFileTranscript").placeholder=zh?"你好，世界 · ni3 hao3 shi4 jie4":"Paste the words in your selection or timed LRC lines.";
       $("inputSummary").textContent=[stem?"Stem loaded":"",$("audioFileTranscript").value.trim()?"Text added":""].filter(Boolean).join(" · ");
       updateReadout();
@@ -4541,12 +4545,18 @@ footer{margin-top:22px;color:#5d6f92;font-size:.74rem;text-align:center}
         const rms = Math.sqrt(sum / Math.max(1, cnt));
         const zcr = zc / Math.max(1, cnt);
         fft(re, im, false);
+        let resonanceMass=0,resonanceMoment=0;
         let eLow = 0, eMidL = 0, eMidH = 0, eHigh = 0, eTot = 0, cent = 0, logSum = 0, nBins = 0;
         for (let k = 1; k < N / 2; k++) {
           const hz = k * binHz;
           if (hz > 7800) break;
           const p = re[k] * re[k] + im[k] * im[k];
           eTot += p; cent += p * hz;
+          // A compressed spectral moment in the first resonance region.
+          if(song&&hz>=250&&hz<=1050){
+            const energy=Math.pow(p,.35);
+            resonanceMass+=energy;resonanceMoment+=energy*(hz-250)/800;
+          }
           if (hz >= 80) { logSum += Math.log(p + 1e-12); nBins++; }
           if (hz >= 100 && hz < 600) eLow += p;
           else if (hz >= 600 && hz < 1400) eMidL += p;
@@ -4586,6 +4596,7 @@ footer{margin-top:22px;color:#5d6f92;font-size:.74rem;text-align:center}
           if (best < 0.42) f0 = 0;
         }
         F.push({ t: f * hop / sr * 1000, rms, zcr, f0, voiced: f0 > 0, centroid, flat,
+          ...(song?{periodicity:best,resonance:resonanceMoment/(resonanceMass+1e-12)}:{}),
           low: eLow / Math.max(1e-12, eTot), midL: eMidL / Math.max(1e-12, eTot), midH: eMidH / Math.max(1e-12, eTot), high: eHigh / Math.max(1e-12, eTot) });
       }
       const sorted = F.map(x => x.rms).sort((a, b) => a - b);
@@ -4838,10 +4849,11 @@ footer{margin-top:22px;color:#5d6f92;font-size:.74rem;text-align:center}
         throw Error("Choose Mandarin for Chinese text.");
       let segs, words = null, modeLabel;
       const song=!!stem||timed;
+      const musical=song?VoxSinging8.measure(A):null;
       let motion=null,face7=null;
       // Reuse the same aligned source for timing and facial motion. With
-      // LRC or Mandarin input the English transcript is never used for timing.
-      if(song&&(zh||timed)&&$("audioMode").value!=="fast"&&window.VoxMotion6){
+      // LRC the search stays inside each line. Mandarin uses acoustic boundaries.
+      if(song&&(zh||timed||transcript)&&$("audioMode").value!=="fast"&&window.VoxMotion6){
         const range=rangeKey(i0,i1);
         try{
           const report=(label,f)=>{
@@ -4857,7 +4869,15 @@ footer{margin-top:22px;color:#5d6f92;font-size:.74rem;text-align:center}
           signal.throwIfAborted();console.warn("Using acoustic singing motion",err);
         }
       }
-      if(stem&&!timed&&!zh&&$("audioMode").value==="neural"){
+      const lyrics=song&&transcript?VoxSinging8.align({
+        input:transcript,english:transcriptPhonemes,mandarin:zh,
+        scores:!zh&&$("audioMode").value==="neural"&&recognition?.range===rangeKey(i0,i1)?recognition.letters.scores:null,
+        info:phInfo,A,M:musical,start:Math.round(i0/fileSr*1000),total:totalMs,full:Math.round(fileDur*1000)
+      }):null;
+      if(lyrics){
+        ({words,segs}=lyrics);
+        modeLabel=(zh?"Mandarin":"English")+" · "+lyrics.forced+" aligned / "+lyrics.estimated+" estimated lyric sections";
+      }else if(stem&&!timed&&!zh&&$("audioMode").value==="neural"){
         const range=rangeKey(i0,i1);
         const report=(label,f)=>{
           $("audioFileStatus").textContent="English vocals · "+label+" · "+Math.round(f*100)+"%";
@@ -4945,9 +4965,9 @@ footer{margin-top:22px;color:#5d6f92;font-size:.74rem;text-align:center}
         text: transcript || words?.map(w=>w.text).join(" ") || "Audio",
         title: (fileName || "Audio file").replace(/\.[^.]+$/, ""), speaker:song?"Singer":"Narrator", delivery: "neutral",
         visemeSet: "arkit-52", jaliStyle: ctrlJaliStyle.value, facialRig: ctrlFacialRig.value, mode: transcript?"hybrid":"descriptive",
-        voiceId: "en-US-AndrewNeural", wpm: 168, aligned: { items, totalMs, samples: s24 }, measured: { rms, f0, song:song?VoxSong.curves(A,segs,phInfo,motion,face7):null },
+        voiceId: "en-US-AndrewNeural", wpm: 168, aligned: { items, totalMs, samples: s24 }, measured: { rms, f0, song:song?VoxSinging8.curves(A,segs,phInfo,motion,face7,musical):null },
       });
-      if(song && res.xml.includes('custom-name="song:faceGap"')) modeLabel+=" · Phase 7 singing motion";
+      if(song && res.xml.includes('custom-name="song:vowelJaw"')) modeLabel+=" · Phase 8 singing motion";
       else if(song && res.xml.includes('custom-name="song:neuralOpen"')) modeLabel+=" · Phase 6 singing motion";
       else if(song && res.xml.includes('custom-name="song:singerOpen"')) modeLabel+=window.VoxSingerClip?" · learned singing motion":" · learned vowel motion";
       const xml = res.xml.replace("<creator>Voxtra Avatar</creator>",

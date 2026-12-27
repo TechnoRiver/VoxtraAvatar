@@ -1,28 +1,33 @@
-# Voxtra Avatar
-
-**An offline singing avatar that performs your songs in the browser.**
-
-Give Voxtra Avatar a recording and watch a portrait sing along. The avatar shapes sustained vowels, closes its lips for consonants, and relaxes between phrases. Add an isolated vocal track to guide the mouth through a busy arrangement while the audience hears the full mix.
-
-Everything runs locally in desktop Chrome or Edge. No account, API key, or server is required.
-
-![Voxtra Avatar performing Honest Ending with the current lyric highlighted below the portrait](docs/Player.png)
+# Voxtra Avatar `1.01 - Lip Sync App
 
 
+Voxtra Avatar makes a portrait speak or sing along with your recording. Load a WAV or MP3 and the app works out which sounds it hears and when they occur. Try saying “moon” slowly. The avatar brings its lips together for the “m,” rounds them for the “oo,” then relaxes as the word ends.
 
-## The Partridge and the Hunter's Net (Storytelling) 
-Enhanced lip-sync accuracy for spoken-word audio.
+For a song, you can add the lyrics and a separate recording of just the singer, called a vocal stem. Voxtra Avatar lines up that voice with the full song so the mouth follows the singer even when the drums are loud. If the singer stretches “moon” over several notes, the lips stay rounded as the pitch changes. You still hear the full mix.
+
+**Runs offline in desktop Chrome or Edge.** No account, API key, or server is required.
+
+![Voxtra Avatar performing Honest Ending with the current lyric highlighted below the portrait](https://raw.githubusercontent.com/TechnoRiver/VoxtraAvatar/main/docs/Player.png)
+
+## Watch the lip sync
+
+### Storytelling · The Partridge and the Hunter’s Net
+
+Watch how the lips form each word and come to rest during pauses in the narration.
 
 https://github.com/user-attachments/assets/abc21718-7074-4cdf-a228-4bda963c786a
 
-## My Heart, My Own (Song)
-Syncing a song requires both the original audio track and its isolated vocal stems.
+### Singing · My Heart, My Own
 
-**Record Current Performance** - Click to produce frame-by-frame Neural HQ recording of the full song. 
+Watch how the singer holds a vowel through a long note, then moves into the next word.
 
 https://github.com/user-attachments/assets/391e74aa-da80-4168-b0c2-8d21f0faa3ad
 
+## Phase 8 singing update
 
+The five performances use fresh lyric and vocal-stem alignment. The singer holds vowels across pitch changes, prepares consonants and transitions out of sustained notes. Pitch and vocal intensity are measured separately. The speech path is unchanged.
+
+[See how the singing controls work](docs/SINGING.md#phase-8-singing-performance) · [Review the results](docs/PLAYBACK.md)
 
 ## Try a song
 
